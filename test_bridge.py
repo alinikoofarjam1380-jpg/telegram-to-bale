@@ -1,0 +1,103 @@
+"""Offline tests: python -m unittest test_bridge (no network, no real tokens)."""
+
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import bridge
+
+
+def make_bridge(tmp: str):
+    env = {"TELEGRAM_BOT_TOKEN": "t", "TELEGRAM_CHANNEL": "@src", "BALE_BOT_TOKEN": "b",
+           "BALE_CHANNEL": "@dst", "STATE_FILE": str(Path(tmp) / "state.json"), "BALE_FOOTER": ""}
+    with mock.patch.dict(os.environ, env):
+        return bridge.Bridge(bridge.Config())
+
+
+class FakeApi:
+    def __init__(self):
+        self.bale_calls = []
+
+    def __call__(self, base, token, method, fields=None, files=None, timeout=120):
+        if base.endswith("telegram.org"):
+            if method == "getFile":
+                return {"file_path": "x/" + fields["file_id"]}
+            raise AssertionError(method)
+        self.bale_calls.append((method, fields, sorted((files or {}).keys())))
+        return {"message_id": len(self.bale_calls)}
+
+
+class BridgeTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.b = make_bridge(self.tmp.name)
+        self.api = FakeApi()
+        p1 = mock.patch.object(bridge, "call", self.api)
+        p2 = mock.patch.object(bridge, "download", lambda url, timeout=300: b"DATA")
+        p1.start(); p2.start()
+        self.addCleanup(mock.patch.stopall)
+        self.addCleanup(self.tmp.cleanup)
+
+    def test_text_post(self):
+        self.b.handle({"message_id": 1, "text": "سلام دنیا"})
+        self.assertEqual(self.api.bale_calls, [("sendMessage", {"chat_id": "@dst", "text": "سلام دنیا"}, [])])
+
+    def test_photo_uses_largest_size_with_caption(self):
+        self.b.handle({"message_id": 2, "caption": "عکس", "photo": [
+            {"file_id": "small", "file_size": 10}, {"file_id": "big", "file_size": 99}]})
+        method, fields, files = self.api.bale_calls[0]
+        self.assertEqual((method, fields["caption"], files), ("sendPhoto", "عکس", ["photo"]))
+
+    def test_album_is_grouped(self):
+        for i in range(3):
+            self.b.handle({"message_id": 10 + i, "media_group_id": "g", "caption": "c" if i == 0 else None,
+                           "photo": [{"file_id": f"p{i}", "file_size": 1}]})
+        self.assertEqual(self.api.bale_calls, [])
+        self.b.flush_album()
+        method, fields, files = self.api.bale_calls[0]
+        self.assertEqual(method, "sendMediaGroup")
+        self.assertEqual(len(fields["media"]), 3)
+        self.assertEqual(fields["media"][0]["caption"], "c")
+        self.assertEqual(files, ["file0", "file1", "file2"])
+
+    def test_large_file_falls_back_to_text(self):
+        self.b.handle({"message_id": 3, "caption": "big", "video": {"file_id": "v", "file_size": 30 * 2**20}})
+        self.assertEqual(self.api.bale_calls[0][0], "sendMessage")
+
+    def test_run_once_groups_album_and_confirms(self):
+        chat = {"id": -100}
+        batches = [[
+            {"update_id": 5, "channel_post": {"message_id": 1, "chat": chat, "text": "hi"}},
+            {"update_id": 6, "channel_post": {"message_id": 2, "chat": chat, "media_group_id": "g",
+                                              "photo": [{"file_id": "a", "file_size": 1}]}},
+            {"update_id": 7, "channel_post": {"message_id": 3, "chat": chat, "media_group_id": "g",
+                                              "photo": [{"file_id": "b", "file_size": 1}]}},
+            {"update_id": 8, "channel_post": {"message_id": 9, "chat": {"id": -5}, "text": "other"}},
+        ], [], []]
+        offsets = []
+
+        def fake(base, token, method, fields=None, files=None, timeout=120):
+            if base.endswith("telegram.org"):
+                if method == "getChat":
+                    return {"id": -100, "title": "src"}
+                if method == "getUpdates":
+                    offsets.append(fields["offset"])
+                    return batches.pop(0)
+            return self.api(base, token, method, fields, files, timeout)
+
+        with mock.patch.object(bridge, "call", fake):
+            self.b.run_once()
+        self.assertEqual([c[0] for c in self.api.bale_calls], ["sendMessage", "sendMediaGroup"])
+        self.assertEqual(offsets, [0, 9, 9])
+
+    def test_hidden_link_kept(self):
+        text = "ببین 😀 اینجا"
+        self.assertEqual(bridge.render_text(text, [{"type": "text_link", "offset": 8, "length": 5,
+                                                     "url": "https://x.ir"}]),
+                         "ببین 😀 اینجا (https://x.ir)")
+
+
+if __name__ == "__main__":
+    unittest.main()

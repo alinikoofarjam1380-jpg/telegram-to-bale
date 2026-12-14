@@ -1,0 +1,41 @@
+name: Mirror Telegram channel to Bale
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"   # GitHub may start scheduled runs several minutes late
+  workflow_dispatch:
+
+concurrency:
+  group: mirror
+  cancel-in-progress: false
+
+permissions:
+  contents: write   # only for the keep-alive commit below
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Mirror new posts
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          BALE_BOT_TOKEN: ${{ secrets.BALE_BOT_TOKEN }}
+          TELEGRAM_CHANNEL: ${{ vars.TELEGRAM_CHANNEL }}
+          BALE_CHANNEL: ${{ vars.BALE_CHANNEL }}
+          BALE_FOOTER: ${{ vars.BALE_FOOTER }}
+          STATE_FILE: ${{ runner.temp }}/state.json
+        run: python3 bridge.py --once
+
+      # GitHub pauses scheduled workflows after 60 days without repository activity.
+      - name: Keep schedule alive
+        run: |
+          age=$(( $(date +%s) - $(git log -1 --format=%ct) ))
+          if [ "$age" -gt 4320000 ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit --allow-empty -m "keep schedule alive"
+            git push
+          fi
