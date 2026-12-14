@@ -54,9 +54,9 @@ class Config:
                    if not os.environ.get(k)]
         if missing:
             raise SystemExit("Missing settings: " + ", ".join(missing) + " (see .env.example)")
-        self.tg_token = os.environ["TELEGRAM_BOT_TOKEN"]
+        self.tg_token = os.environ["TELEGRAM_BOT_TOKEN"].strip()
         self.tg_channel = os.environ["TELEGRAM_CHANNEL"].strip()
-        self.bale_token = os.environ["BALE_BOT_TOKEN"]
+        self.bale_token = os.environ["BALE_BOT_TOKEN"].strip()
         self.bale_channel = os.environ["BALE_CHANNEL"].strip()
         self.tg_api = os.environ.get("TELEGRAM_API_BASE", "https://api.telegram.org").rstrip("/")
         self.bale_api = os.environ.get("BALE_API_BASE", "https://tapi.bale.ai").rstrip("/")
