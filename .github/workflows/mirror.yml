@@ -6,10 +6,22 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "once = mirror posts, check = only test both bots"
+        description: "once = mirror posts, check = only test both bots, backfill = resend recent posts"
         default: once
         type: choice
-        options: [once, check]
+        options: [once, check, backfill]
+      backfill_count:
+        description: "backfill: how many recent posts"
+        default: "30"
+      backfill_from:
+        description: "backfill: a known recent post id to start searching from"
+        default: "1"
+      backfill_skip:
+        description: "backfill: post ids already on Bale (space separated)"
+        default: ""
+      relay_chat:
+        description: "backfill: private chat id with the bot (copies are deleted)"
+        default: ""
 
 concurrency:
   group: mirror
@@ -33,10 +45,15 @@ jobs:
           BALE_CHANNEL: ${{ vars.BALE_CHANNEL }}
           BALE_FOOTER: ${{ vars.BALE_FOOTER }}
           STATE_FILE: ${{ runner.temp }}/state.json
+          BACKFILL_COUNT: ${{ inputs.backfill_count }}
+          BACKFILL_FROM: ${{ inputs.backfill_from }}
+          BACKFILL_SKIP: ${{ inputs.backfill_skip }}
+          RELAY_CHAT: ${{ inputs.relay_chat }}
         run: python3 bridge.py --${{ inputs.mode || 'once' }}
 
       # GitHub pauses scheduled workflows after 60 days without repository activity.
       - name: Keep schedule alive
+        if: github.event_name == 'schedule'
         run: |
           age=$(( $(date +%s) - $(git log -1 --format=%ct) ))
           if [ "$age" -gt 4320000 ]; then

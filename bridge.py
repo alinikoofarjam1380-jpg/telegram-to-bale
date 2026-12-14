@@ -386,6 +386,56 @@ class Bridge:
         log.info("Run finished: %d channel posts mirrored", count)
 
 
+    def _peek(self, relay_chat: str, message_id: int) -> dict | None:
+        """Read an old channel post by forwarding it to a private chat, then deleting the copy."""
+        try:
+            msg = self.tg("forwardMessage", chat_id=relay_chat, from_chat_id=self.channel_id,
+                          message_id=message_id, disable_notification=True)
+        except ApiError:
+            return None  # deleted post or service message
+        try:
+            self.tg("deleteMessage", chat_id=relay_chat, message_id=msg["message_id"])
+        except ApiError as exc:
+            log.warning("Could not delete relay copy of %s: %s", message_id, exc)
+        msg["message_id"] = message_id
+        return msg
+
+    def backfill(self, count: int, relay_chat: str, start_hint: int, skip: set[int]) -> None:
+        """Send the last ``count`` channel posts to Bale, oldest first.
+
+        The Bot API cannot read channel history, so each post is forwarded to
+        ``relay_chat`` (a private chat with the bot), read, and the copy deleted.
+        Albums arrive as separate items. Posts in ``skip`` count towards
+        ``count`` but are not sent (already on Bale).
+        """
+        self.resolve_channel()
+        latest, probe, misses = None, start_hint, 0
+        while misses < 15:
+            if self._peek(relay_chat, probe):
+                latest, misses = probe, 0
+            else:
+                misses += 1
+            probe += 1
+        if latest is None:
+            raise SystemExit(f"No channel post found at or after id {start_hint}")
+        posts: list[dict] = []
+        found, mid = 0, latest
+        while found < count and mid > 0 and latest - mid < count * 4:
+            post = self._peek(relay_chat, mid)
+            if post:
+                found += 1
+                if mid not in skip:
+                    posts.append(post)
+            mid -= 1
+        posts.reverse()
+        log.info("Latest post %s; sending %d of the last %d posts: %s",
+                 latest, len(posts), found, [p["message_id"] for p in posts])
+        for post in posts:
+            self.send_post(post)
+            time.sleep(1)
+        log.info("Backfill finished")
+
+
 def main() -> None:
     load_env_file(HERE / ".env")
     logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
@@ -400,6 +450,11 @@ def main() -> None:
         me = call(bridge.cfg.bale_api, bridge.cfg.bale_token, "getMe")
         chat = bridge.bale("getChat", {})
         log.info("Bale bot @%s can reach channel %s", me.get("username"), chat.get("title"))
+        return
+    if "--backfill" in sys.argv:
+        skip = {int(x) for x in os.environ.get("BACKFILL_SKIP", "").replace(",", " ").split()}
+        bridge.backfill(int(os.environ.get("BACKFILL_COUNT", "30")), os.environ["RELAY_CHAT"],
+                        int(os.environ.get("BACKFILL_FROM", "1")), skip)
         return
     if "--once" in sys.argv:
         bridge.run_once()

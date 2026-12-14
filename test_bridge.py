@@ -110,6 +110,27 @@ class BridgeTests(unittest.TestCase):
                 self.b.run_once()
         self.assertEqual(offsets, [0])
 
+    def test_backfill_sends_last_posts_oldest_first(self):
+        existing = {10: "a", 11: "b", 13: "c", 14: "d"}  # 12 is a deleted/service message
+        deleted = []
+
+        def fake(base, token, method, fields=None, files=None, timeout=120):
+            if method == "getChat":
+                return {"id": -100}
+            if method == "forwardMessage":
+                if fields["message_id"] not in existing:
+                    raise bridge.ApiError("message not found")
+                return {"message_id": 900 + fields["message_id"], "text": existing[fields["message_id"]]}
+            if method == "deleteMessage":
+                deleted.append(fields["message_id"])
+                return True
+            return self.api(base, token, method, fields, files, timeout)
+
+        with mock.patch.object(bridge, "call", fake), mock.patch.object(bridge.time, "sleep", lambda s: None):
+            self.b.backfill(3, "777", 10, skip={13})
+        self.assertEqual([c[1]["text"] for c in self.api.bale_calls], ["b", "d"])
+        self.assertTrue(deleted and all(d > 900 for d in deleted))
+
     def test_hidden_link_kept(self):
         text = "ببین 😀 اینجا"
         self.assertEqual(bridge.render_text(text, [{"type": "text_link", "offset": 8, "length": 5,
