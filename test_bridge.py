@@ -75,7 +75,7 @@ class BridgeTests(unittest.TestCase):
             {"update_id": 7, "channel_post": {"message_id": 3, "chat": chat, "media_group_id": "g",
                                               "photo": [{"file_id": "b", "file_size": 1}]}},
             {"update_id": 8, "channel_post": {"message_id": 9, "chat": {"id": -5}, "text": "other"}},
-        ], [], []]
+        ]]
         offsets = []
 
         def fake(base, token, method, fields=None, files=None, timeout=120):
@@ -84,13 +84,31 @@ class BridgeTests(unittest.TestCase):
                     return {"id": -100, "title": "src"}
                 if method == "getUpdates":
                     offsets.append(fields["offset"])
-                    return batches.pop(0)
+                    return batches.pop(0) if batches else []
             return self.api(base, token, method, fields, files, timeout)
 
         with mock.patch.object(bridge, "call", fake):
             self.b.run_once()
         self.assertEqual([c[0] for c in self.api.bale_calls], ["sendMessage", "sendMediaGroup"])
-        self.assertEqual(offsets, [0, 9, 9])
+        # fetch, confirm after text, after album, after foreign post, final empty fetch
+        self.assertEqual(offsets, [0, 6, 8, 9, 9])
+
+    def test_run_once_stops_without_confirming_on_bale_error(self):
+        chat = {"id": -100}
+        offsets = []
+
+        def fake(base, token, method, fields=None, files=None, timeout=120):
+            if method == "getChat":
+                return {"id": -100}
+            if method == "getUpdates":
+                offsets.append(fields["offset"])
+                return [{"update_id": 5, "channel_post": {"message_id": 1, "chat": chat, "text": "hi"}}]
+            raise bridge.ApiError("sendMessage: 401 Unauthorized")
+
+        with mock.patch.object(bridge, "call", fake), mock.patch.object(bridge.time, "sleep", lambda s: None):
+            with self.assertRaises(bridge.ApiError):
+                self.b.run_once()
+        self.assertEqual(offsets, [0])
 
     def test_hidden_link_kept(self):
         text = "ببین 😀 اینجا"

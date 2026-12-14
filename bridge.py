@@ -14,6 +14,7 @@ duplicate posts.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import mimetypes
@@ -350,29 +351,39 @@ class Bridge:
         """Mirror everything queued on Telegram, then exit (for scheduled runners).
 
         Telegram keeps unconfirmed updates for 24 hours and treats a getUpdates
-        call with a higher offset as confirmation, so no local state is needed.
+        call with a higher offset as confirmation. Each post (or whole album) is
+        confirmed only after Bale accepted it; on a Bale error the run stops and
+        the post stays queued for the next run.
         """
         self.resolve_channel()
         offset, count = self.state["offset"], 0
+        allowed = ["channel_post"]
         while True:
-            # One update per call: fetching with the next offset confirms the previous
-            # post right away, so an interrupted run never re-sends finished posts.
-            updates = self.tg("getUpdates", offset=offset, timeout=0, limit=1,
-                              allowed_updates=["channel_post"])
+            updates = self.tg("getUpdates", offset=offset, timeout=0, limit=100, allowed_updates=allowed)
             if not updates:
                 break
-            for update in updates:
-                post = update.get("channel_post")
+            i = 0
+            while i < len(updates):
+                last = i
+                post = updates[i].get("channel_post")
                 if post and post["chat"]["id"] == self.channel_id:
-                    self.handle(post)
+                    group = post.get("media_group_id")
+                    if group:
+                        posts = [post]
+                        while last + 1 < len(updates) and \
+                                (updates[last + 1].get("channel_post") or {}).get("media_group_id") == group:
+                            last += 1
+                            posts.append(updates[last]["channel_post"])
+                        self.send_album(posts)
+                    else:
+                        self.send_post(post)
                     count += 1
-                offset = update["update_id"] + 1
-        self.flush_album()
-        # Confirm the last batch so the next run does not see it again.
-        self.tg("getUpdates", offset=offset, timeout=0, limit=1, allowed_updates=["channel_post"])
-        self.state["offset"] = offset
-        self._save_state()
-        log.info("Run finished: %d channel posts processed", count)
+                offset = updates[last]["update_id"] + 1
+                self.tg("getUpdates", offset=offset, timeout=0, limit=1, allowed_updates=allowed)  # confirm
+                self.state["offset"] = offset
+                self._save_state()
+                i = last + 1
+        log.info("Run finished: %d channel posts mirrored", count)
 
 
 def main() -> None:
@@ -381,6 +392,10 @@ def main() -> None:
                         format="%(asctime)s %(levelname)s %(message)s")
     bridge = Bridge(Config())
     if "--check" in sys.argv:
+        # Short hashes let you compare tokens across machines without revealing them.
+        log.info("Token fingerprints: telegram %s, bale %s",
+                 hashlib.sha256(bridge.cfg.tg_token.encode()).hexdigest()[:8],
+                 hashlib.sha256(bridge.cfg.bale_token.encode()).hexdigest()[:8])
         bridge.resolve_channel()
         me = call(bridge.cfg.bale_api, bridge.cfg.bale_token, "getMe")
         chat = bridge.bale("getChat", {})
