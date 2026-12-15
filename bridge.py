@@ -193,11 +193,15 @@ class Bridge:
 
     def bale(self, method: str, fields: dict[str, Any], files: dict | None = None) -> Any:
         fields = {"chat_id": self.cfg.bale_channel, **fields}
-        for attempt in range(1, 6):
+        attempts = 3 if files else 5
+        for attempt in range(1, attempts + 1):
             try:
-                return call(self.cfg.bale_api, self.cfg.bale_token, method, fields, files)
+                # Uploads normally finish in seconds; a stalled upload is retried, and
+                # after a few tries the run stops so the next run picks the post up again.
+                return call(self.cfg.bale_api, self.cfg.bale_token, method, fields, files,
+                            timeout=60 if files else 120)
             except ApiError as exc:
-                if attempt == 5:
+                if attempt == attempts:
                     raise
                 wait = exc.retry_after or min(60, 2 ** attempt)
                 log.warning("Bale %s failed (%s); retry in %ss", method, exc, wait)
@@ -251,8 +255,8 @@ class Bridge:
                 fields["duration"] = item.get("duration")
             try:
                 self.bale(method, fields, {bale_field: (filename, data)})
-            except ApiError:
-                if method == "sendDocument":
+            except ApiError as exc:
+                if method == "sendDocument" or "network error" in str(exc):
                     raise
                 log.warning("Bale %s rejected; sending as document", method)
                 self.bale("sendDocument", {"caption": fields["caption"]}, {"document": (filename, data)})
