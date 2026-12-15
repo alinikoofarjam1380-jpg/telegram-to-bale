@@ -189,7 +189,16 @@ class Bridge:
 
     # ---- api helpers
     def tg(self, method: str, **fields: Any) -> Any:
-        return call(self.cfg.tg_api, self.cfg.tg_token, method, fields, timeout=fields.get("timeout", 0) + 30)
+        # Retry brief network drops: a failed confirmation would make the next run re-send a post.
+        for attempt in range(1, 5):
+            try:
+                return call(self.cfg.tg_api, self.cfg.tg_token, method, fields,
+                            timeout=fields.get("timeout", 0) + 30)
+            except ApiError as exc:
+                if attempt == 4 or "network error" not in str(exc):
+                    raise
+                log.warning("Telegram %s failed (%s); retrying", method, exc)
+                time.sleep(3 * attempt)
 
     def bale(self, method: str, fields: dict[str, Any], files: dict | None = None) -> Any:
         fields = {"chat_id": self.cfg.bale_channel, **fields}
