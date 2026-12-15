@@ -2,7 +2,7 @@ name: Mirror Telegram channel to Bale
 
 on:
   schedule:
-    - cron: "*/5 * * * *"   # GitHub may start scheduled runs several minutes late
+    - cron: "3-58/5 * * * *"   # every 5 min (off the :00 rush); GitHub may start runs late
   workflow_dispatch:
     inputs:
       mode:
