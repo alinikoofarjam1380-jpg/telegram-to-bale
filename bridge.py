@@ -451,6 +451,16 @@ def main() -> None:
         chat = bridge.bale("getChat", {})
         log.info("Bale bot @%s can reach channel %s", me.get("username"), chat.get("title"))
         return
+    if "--upload-test" in sys.argv:
+        # Upload random data to an invalid chat: measures Bale upload speed, publishes nothing.
+        for size_mb in (1, 3, 10):
+            started = time.monotonic()
+            try:
+                call(bridge.cfg.bale_api, bridge.cfg.bale_token, "sendDocument", {"chat_id": "1"},
+                     {"document": ("t.bin", os.urandom(size_mb * 1024 * 1024))}, timeout=60)
+            except ApiError as exc:
+                log.info("%d MB upload: %.1fs -> %s", size_mb, time.monotonic() - started, exc)
+        return
     if "--backfill" in sys.argv:
         skip = {int(x) for x in os.environ.get("BACKFILL_SKIP", "").replace(",", " ").split()}
         bridge.backfill(int(os.environ.get("BACKFILL_COUNT", "30")), os.environ["RELAY_CHAT"],

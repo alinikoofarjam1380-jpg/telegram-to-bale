@@ -9,7 +9,7 @@ on:
         description: "once = mirror posts, check = only test both bots, backfill = resend recent posts"
         default: once
         type: choice
-        options: [once, check, backfill]
+        options: [once, check, backfill, upload-test]
       backfill_count:
         description: "backfill: how many recent posts"
         default: "30"
