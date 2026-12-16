@@ -44,6 +44,7 @@ jobs:
           TELEGRAM_CHANNEL: ${{ vars.TELEGRAM_CHANNEL }}
           BALE_CHANNEL: ${{ vars.BALE_CHANNEL }}
           BALE_FOOTER: ${{ vars.BALE_FOOTER }}
+          MAX_VIDEO_MB: ${{ vars.MAX_VIDEO_MB }}
           STATE_FILE: ${{ runner.temp }}/state.json
           BACKFILL_COUNT: ${{ inputs.backfill_count }}
           BACKFILL_FROM: ${{ inputs.backfill_from }}

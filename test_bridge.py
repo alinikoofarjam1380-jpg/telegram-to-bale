@@ -63,7 +63,8 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(files, ["file0", "file1", "file2"])
 
     def test_large_file_falls_back_to_text(self):
-        self.b.handle({"message_id": 3, "caption": "big", "video": {"file_id": "v", "file_size": 30 * 2**20}})
+        self.b.handle({"message_id": 3, "caption": "big", "document": {"file_id": "v", "file_size": 30 * 2**20,
+                                                                        "mime_type": "application/zip"}})
         self.assertEqual(self.api.bale_calls[0][0], "sendMessage")
 
     def test_run_once_groups_album_and_confirms(self):
@@ -130,6 +131,22 @@ class BridgeTests(unittest.TestCase):
             self.b.backfill(3, "777", 10, skip={13})
         self.assertEqual([c[1]["text"] for c in self.api.bale_calls], ["b", "d"])
         self.assertTrue(deleted and all(d > 900 for d in deleted))
+
+    def test_video_over_10mb_is_skipped(self):
+        self.b.handle({"message_id": 20, "caption": "big", "video": {"file_id": "v", "file_size": 11 * 2**20}})
+        self.b.handle({"message_id": 21, "caption": "ok", "video": {"file_id": "w", "file_size": 9 * 2**20}})
+        self.assertEqual([c[0] for c in self.api.bale_calls], ["sendVideo"])
+        self.assertEqual(self.api.bale_calls[0][1]["caption"], "ok")
+
+    def test_album_drops_big_video_but_keeps_caption(self):
+        self.b.send_album([
+            {"message_id": 30, "media_group_id": "g", "caption": "cap", "video": {"file_id": "v", "file_size": 50 * 2**20}},
+            {"message_id": 31, "media_group_id": "g", "photo": [{"file_id": "p", "file_size": 1}]},
+        ])
+        method, fields, files = self.api.bale_calls[0]
+        self.assertEqual(method, "sendMediaGroup")
+        self.assertEqual(len(fields["media"]), 1)
+        self.assertEqual(fields["media"][0]["caption"], "cap")
 
     def test_hidden_link_kept(self):
         text = "ببین 😀 اینجا"

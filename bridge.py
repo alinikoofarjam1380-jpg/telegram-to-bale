@@ -62,6 +62,8 @@ class Config:
         self.bale_api = os.environ.get("BALE_API_BASE", "https://tapi.bale.ai").rstrip("/")
         self.state_file = Path(os.environ.get("STATE_FILE", str(HERE / "state.json")))
         self.footer = os.environ.get("BALE_FOOTER", "").replace("\\n", "\n")
+        # Posts whose video is larger than this are not imported at all (0 disables the rule).
+        self.max_video_bytes = int(float(os.environ.get("MAX_VIDEO_MB") or 10) * 1024 * 1024)
 
 
 # --------------------------------------------------------------------------- http
@@ -247,7 +249,25 @@ class Bridge:
             return tg_field, method, bale_field, item.get("file_name") or default_name, item
         return None
 
+    def too_big_video(self, post: dict) -> int | None:
+        """Return the video size if this post carries a video over MAX_VIDEO_MB."""
+        limit = self.cfg.max_video_bytes
+        if not limit:
+            return None
+        for field in ("video", "animation", "video_note", "document"):
+            item = post.get(field)
+            if not item or (field == "document" and not str(item.get("mime_type", "")).startswith("video/")):
+                continue
+            if (item.get("file_size") or 0) > limit:
+                return item["file_size"]
+        return None
+
     def send_post(self, post: dict) -> None:
+        size = self.too_big_video(post)
+        if size:
+            log.info("Skipping post %s: video is %.1f MB (limit %.0f MB)", post["message_id"],
+                     size / 1048576, self.cfg.max_video_bytes / 1048576)
+            return
         text = self.caption_of(post)
         media = self.media_of(post)
         if media:
@@ -288,6 +308,12 @@ class Bridge:
 
     def send_album(self, posts: list[dict]) -> None:
         media, files = [], {}
+        kept = [p for p in posts if not self.too_big_video(p)]
+        # Keep a caption that sat on a skipped video by moving it to the first kept item.
+        moved_caption = next((self.caption_of(p) for p in posts if p not in kept and p.get("caption")), "")
+        if len(kept) < len(posts):
+            log.info("Album: skipping %d video(s) over the size limit", len(posts) - len(kept))
+        posts = kept
         for index, post in enumerate(posts):
             found = self.media_of(post)
             if not found or found[0] not in ("photo", "video", "document", "audio"):
@@ -297,7 +323,10 @@ class Bridge:
             key = f"file{index}"
             files[key] = (filename, data)
             entry: dict[str, Any] = {"type": tg_field, "media": f"attach://{key}"}
-            caption = self.caption_of(post) if not media else render_text(post.get("caption"), post.get("caption_entities"))
+            if not media:
+                caption = self.caption_of(post) if post.get("caption") else moved_caption
+            else:
+                caption = render_text(post.get("caption"), post.get("caption_entities"))
             if caption:
                 entry["caption"] = caption[:1024]
             media.append(entry)
