@@ -45,6 +45,8 @@ jobs:
           BALE_CHANNEL: ${{ vars.BALE_CHANNEL }}
           BALE_FOOTER: ${{ vars.BALE_FOOTER }}
           MAX_VIDEO_MB: ${{ vars.MAX_VIDEO_MB }}
+          SITE_URL: ${{ vars.SITE_URL }}
+          REPLACE_USERNAMES: ${{ vars.REPLACE_USERNAMES }}
           STATE_FILE: ${{ runner.temp }}/state.json
           BACKFILL_COUNT: ${{ inputs.backfill_count }}
           BACKFILL_FROM: ${{ inputs.backfill_from }}

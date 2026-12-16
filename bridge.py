@@ -19,6 +19,7 @@ import json
 import logging
 import mimetypes
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -64,6 +65,11 @@ class Config:
         self.footer = os.environ.get("BALE_FOOTER", "").replace("\\n", "\n")
         # Posts whose video is larger than this are not imported at all (0 disables the rule).
         self.max_video_bytes = int(float(os.environ.get("MAX_VIDEO_MB") or 10) * 1024 * 1024)
+        # Telegram channel/admin IDs in posts are replaced by this address on Bale ("off" disables).
+        site = os.environ.get("SITE_URL", "").strip() or "https://iranaipro.com"
+        self.site_url = "" if site.lower() in ("off", "0", "none") else site
+        # Extra usernames to replace, besides the channel and its human admins (found automatically).
+        self.extra_usernames = os.environ.get("REPLACE_USERNAMES", "").replace(",", " ").split()
 
 
 # --------------------------------------------------------------------------- http
@@ -229,11 +235,33 @@ class Bridge:
         chat = self.tg("getChat", chat_id=self.cfg.tg_channel)
         self.channel_id = chat["id"]
         log.info("Watching Telegram channel %s (%s)", chat.get("title"), self.channel_id)
+        self.id_pattern = None
+        if not self.cfg.site_url:
+            return
+        names = [chat.get("username") or ""] + [n.lstrip("@") for n in self.cfg.extra_usernames]
+        try:
+            admins = self.tg("getChatAdministrators", chat_id=self.channel_id)
+            names += [a["user"].get("username") or "" for a in admins if not a["user"].get("is_bot")]
+        except Exception as exc:  # keep mirroring even if the admin list is unavailable
+            log.warning("Could not read channel admins: %s", exc)
+        names = sorted({n for n in names if n}, key=len, reverse=True)
+        if names:
+            alt = "|".join(re.escape(n) for n in names)
+            # t.me links (with or without scheme) and @mentions of these usernames
+            self.id_pattern = re.compile(
+                rf"(?:https?://)?(?:www\.)?(?:t|telegram)\.(?:me|dog)/(?:{alt})\b(?:/[\w-]+)*/?|(?<![\w@])@(?:{alt})\b",
+                re.IGNORECASE)
+            log.info("Replacing %d Telegram IDs with %s", len(names), self.cfg.site_url)
+
+    def replace_ids(self, text: str) -> str:
+        if not text or not getattr(self, "id_pattern", None):
+            return text
+        return self.id_pattern.sub(self.cfg.site_url, text)
 
     # ---- post handling
     def caption_of(self, post: dict) -> str:
-        text = render_text(post.get("text") or post.get("caption"),
-                           post.get("entities") or post.get("caption_entities"))
+        text = self.replace_ids(render_text(post.get("text") or post.get("caption"),
+                                            post.get("entities") or post.get("caption_entities")))
         if self.cfg.footer:
             text = f"{text}\n\n{self.cfg.footer}" if text else self.cfg.footer
         return text
@@ -326,7 +354,7 @@ class Bridge:
             if not media:
                 caption = self.caption_of(post) if post.get("caption") else moved_caption
             else:
-                caption = render_text(post.get("caption"), post.get("caption_entities"))
+                caption = self.replace_ids(render_text(post.get("caption"), post.get("caption_entities")))
             if caption:
                 entry["caption"] = caption[:1024]
             media.append(entry)

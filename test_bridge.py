@@ -148,6 +148,24 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(len(fields["media"]), 1)
         self.assertEqual(fields["media"][0]["caption"], "cap")
 
+    def test_channel_and_admin_ids_become_site_url(self):
+        def fake(base, token, method, fields=None, files=None, timeout=120):
+            if method == "getChat":
+                return {"id": -100, "username": "IRANAI_plus"}
+            if method == "getChatAdministrators":
+                return [{"user": {"username": "IRAN_AI_gpt", "is_bot": False}},
+                        {"user": {"username": "SomeBot", "is_bot": True}}]
+            return self.api(base, token, method, fields, files, timeout)
+
+        with mock.patch.object(bridge, "call", fake):
+            self.b.resolve_channel()
+            self.b.handle({"message_id": 40, "text":
+                "خرید: @iran_ai_gpt\nکانال: https://t.me/IRANAI_plus و t.me/IRANAI_plus/123\n"
+                "ایمیل a@IRAN_AI_gpt.com و @IRAN_AI_gpt_x و @SomeBot"})
+        self.assertEqual(self.api.bale_calls[0][1]["text"],
+            "خرید: https://iranaipro.com\nکانال: https://iranaipro.com و https://iranaipro.com\n"
+            "ایمیل a@IRAN_AI_gpt.com و @IRAN_AI_gpt_x و @SomeBot")
+
     def test_hidden_link_kept(self):
         text = "ببین 😀 اینجا"
         self.assertEqual(bridge.render_text(text, [{"type": "text_link", "offset": 8, "length": 5,
